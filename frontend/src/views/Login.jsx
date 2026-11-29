@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Spinner } from '../components/Loading';
 
 export default function Login() {
   const [credenciales, setCredenciales] = useState({ username: '', password: '' });
@@ -100,7 +101,7 @@ export default function Login() {
           </div>
 
           <button type="submit" className="ql-btn ql-btn-primary ql-btn-block" disabled={cargando}>
-            {cargando ? 'Verificando acceso...' : 'Ingresar al Sistema'}
+            {cargando ? <Spinner label="Verificando acceso..." /> : 'Ingresar al Sistema'}
           </button>
         </form>
       </div>

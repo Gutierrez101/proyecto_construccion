@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { requestForToken, escucharNotificacionesPrimerPlano } from '../services/firebase';
+import { Spinner } from '../components/Loading';
 
 // Detecta automáticamente localhost en PC o la IP local cuando el ciudadano escanea el QR desde el celular
 const API_URL = `http://${window.location.hostname}:8000/api`;
@@ -9,6 +10,9 @@ export default function VistaCiudadano() {
   const [formulario, setFormulario] = useState({ nombre: '', identificacion: '', servicio_id: '' });
   const [fcmToken, setFcmToken] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [cargandoServicios, setCargandoServicios] = useState(true);
+  const [solicitandoTurno, setSolicitandoTurno] = useState(false);
+  const [cancelandoTurno, setCancelandoTurno] = useState(false);
 
   const [miTurno, setMiTurno] = useState(() => {
     const guardado = localStorage.getItem('mi_turno_activo');
@@ -41,7 +45,8 @@ export default function VistaCiudadano() {
     fetch(`${API_URL}/servicios/`)
       .then((res) => res.json())
       .then((data) => setServicios(data.results ? data.results : data))
-      .catch((err) => console.error('Error al cargar servicios:', err));
+      .catch((err) => console.error('Error al cargar servicios:', err))
+      .finally(() => setCargandoServicios(false));
   }, []);
 
   // Monitoreo continuo de la fila mientras el ciudadano tenga un turno activo
@@ -71,6 +76,7 @@ export default function VistaCiudadano() {
   const solicitarTurno = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    setSolicitandoTurno(true);
 
     try {
       const res = await fetch(`${API_URL}/turnos/`, {
@@ -94,6 +100,8 @@ export default function VistaCiudadano() {
       }
     } catch (error) {
       setErrorMsg('No se pudo conectar con el servidor para generar el turno.');
+    } finally {
+      setSolicitandoTurno(false);
     }
   };
 
@@ -106,6 +114,8 @@ export default function VistaCiudadano() {
 
   const cancelarTurno = async () => {
     if (!window.confirm(`¿Confirma cancelar el turno ${miTurno.codigo_turno}? Esta acción no se puede deshacer.`)) return;
+    setCancelandoTurno(true);
+    try {
     const res = await fetch(`${API_URL}/turnos/${miTurno.id}/cancelar/`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -118,6 +128,11 @@ export default function VistaCiudadano() {
       consultarEstadoCola(data.id);
     } else {
       setErrorMsg(data.error || 'No se pudo cancelar el turno.');
+    }
+    } catch (error) {
+      setErrorMsg('No se pudo conectar con el servidor para cancelar el turno.');
+    } finally {
+      setCancelandoTurno(false);
     }
   };
 
@@ -195,7 +210,7 @@ export default function VistaCiudadano() {
               </div>
             )}
 
-            {estadoCola?.estado === 'PENDIENTE' && <button type="button" onClick={cancelarTurno} className="ql-btn ql-btn-danger ql-btn-block" style={{ marginTop: '14px' }}>Cancelar turno</button>}
+            {estadoCola?.estado === 'PENDIENTE' && <button type="button" onClick={cancelarTurno} disabled={cancelandoTurno} className="ql-btn ql-btn-danger ql-btn-block" style={{ marginTop: '14px' }}>{cancelandoTurno ? <Spinner label="Cancelando turno..." /> : 'Cancelar turno'}</button>}
 
             {/* Mensaje dinámico de estado */}
             <div
@@ -210,7 +225,7 @@ export default function VistaCiudadano() {
                 color: estadoCola?.estado === 'LLAMANDO' ? 'var(--primary)' : 'var(--secondary)'
               }}
             >
-              {estadoCola ? estadoCola.mensaje : 'Calculando posición en la fila...'}
+              {estadoCola ? estadoCola.mensaje : <Spinner label="Calculando posición en la fila..." soft />}
             </div>
 
             {(estadoCola?.estado === 'COMPLETADO' || estadoCola?.estado === 'CANCELADO') && (
@@ -274,10 +289,11 @@ export default function VistaCiudadano() {
                   </option>
                 ))}
               </select>
+              {cargandoServicios && <div className="ql-loading-panel"><Spinner label="Cargando servicios..." soft /></div>}
             </div>
 
-            <button type="submit" className="ql-btn ql-btn-primary ql-btn-block ql-btn-lg">
-              Generar Turno
+            <button type="submit" disabled={solicitandoTurno || cargandoServicios} className="ql-btn ql-btn-primary ql-btn-block ql-btn-lg">
+              {solicitandoTurno ? <Spinner label="Generando turno..." /> : 'Generar Turno'}
             </button>
           </form>
         )}
