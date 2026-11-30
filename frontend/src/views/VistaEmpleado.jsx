@@ -11,7 +11,6 @@ export default function VistaEmpleado() {
 
   const [servicios, setServicios] = useState([]);
   const [servicioSeleccionado, setServicioSeleccionado] = useState('');
-  const [turnoActual, setTurnoActual] = useState(null);
 
   const [cargandoServicios, setCargandoServicios] = useState(true);
   const [procesando, setProcesando] = useState(false);
