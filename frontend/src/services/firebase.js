@@ -20,14 +20,28 @@ export const firebaseApp = firebaseConfigurado
   : null;
 
 let messaging = null;
-if (firebaseApp && typeof window !== 'undefined') {
+
+const contextoCompatibleConFirebase =
+  typeof window !== 'undefined' &&
+  window.isSecureContext &&
+  'serviceWorker' in navigator &&
+  'Notification' in window &&
+  'PushManager' in window;
+
+if (firebaseApp && contextoCompatibleConFirebase) {
   try {
     messaging = getMessaging(firebaseApp);
   } catch (error) {
-    console.warn('Firebase Messaging no está disponible en este navegador.', error);
+    console.warn(
+      'Firebase Messaging no está disponible:',
+      error
+    );
   }
+} else {
+  console.warn(
+    'QueueLess: las notificaciones push requieren HTTPS o localhost.'
+  );
 }
-
 export { messaging };
 
 export const requestForToken = async () => {
