@@ -40,6 +40,9 @@ export default function VistaCiudadano() {
   useEffect(() => {
     requestForToken().then((token) => {
       if (token) setFcmToken(token);
+    }).catch((error)=>{
+      console.warn('No fue posible activar Firebase Messaging:', error        
+      );
     });
 
     fetch(`${API_URL}/servicios/`)
