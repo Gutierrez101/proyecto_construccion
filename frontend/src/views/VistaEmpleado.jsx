@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Spinner } from '../components/Loading';
 
 const API_URL = `http://${window.location.hostname}:8000/api`;
 
 export default function VistaEmpleado() {
+  const [turnoActual, setTurnoActual] = useState(null);
+  const [accionCargando, setAccionCargando] = useState('');
   const navigate = useNavigate();
 
   const [servicios, setServicios] = useState([]);
@@ -87,6 +90,8 @@ export default function VistaEmpleado() {
 
   // 2. Llamar al siguiente ciudadano del servicio seleccionado
   const llamarSiguiente = async () => {
+    setAccionCargando('llamar');
+    try {
     const token = localStorage.getItem('token');
 
     if (!token) return manejarNoAutorizado();
@@ -131,10 +136,17 @@ export default function VistaEmpleado() {
     } finally {
       setProcesando(false);
     }
+    } catch (error) {
+      alert('No se pudo conectar con el servidor. Intenta nuevamente.');
+    } finally {
+      setAccionCargando('');
+    }
   };
 
   // 3. Actualizar el estado del turno actual
   const actualizarEstado = async (nuevoEstado) => {
+    setAccionCargando(nuevoEstado);
+    try {
     const token = localStorage.getItem('token');
 
     if (!token) return manejarNoAutorizado();
@@ -176,6 +188,11 @@ export default function VistaEmpleado() {
       setMensaje('No fue posible comunicarse con el servidor.');
     } finally {
       setProcesando(false);
+    }
+    } catch (error) {
+      alert('No se pudo actualizar el turno. Intenta nuevamente.');
+    } finally {
+      setAccionCargando('');
     }
   };
 
@@ -298,17 +315,8 @@ export default function VistaEmpleado() {
               Selecciona el servicio y presiona el botón para llamar
               al siguiente ciudadano de su fila de espera.
             </p>
-
-            <button
-              onClick={llamarSiguiente}
-              className="ql-btn ql-btn-success ql-btn-lg"
-              disabled={
-                cargandoServicios ||
-                procesando ||
-                !servicioSeleccionado
-              }
-            >
-              {procesando ? 'Procesando...' : 'Llamar Siguiente Turno'}
+            <button onClick={llamarSiguiente} disabled={Boolean(accionCargando)} className="ql-btn ql-btn-success ql-btn-lg">
+              {accionCargando === 'llamar' ? <Spinner label="Buscando siguiente turno..." /> : 'Llamar Siguiente Turno'}
             </button>
           </div>
 
@@ -407,23 +415,17 @@ export default function VistaEmpleado() {
               <button
                 onClick={() => actualizarEstado('EN_ATENCION')}
                 className="ql-btn ql-btn-primary"
-                disabled={
-                  procesando ||
-                  turnoActual.estado === 'EN_ATENCION'
-                }
+                disabled={turnoActual.estado === 'EN_ATENCION' || Boolean(accionCargando)}
               >
-                Iniciar Trámite
+                {accionCargando === 'EN_ATENCION' ? <Spinner label="Iniciando..." /> : 'Iniciar Trámite'}
               </button>
 
               <button
                 onClick={() => actualizarEstado('COMPLETADO')}
                 className="ql-btn ql-btn-dark"
-                disabled={
-                  procesando ||
-                  turnoActual.estado !== 'EN_ATENCION'
-                }
+                disabled={Boolean(accionCargando)}
               >
-                Finalizar Atención
+                {accionCargando === 'COMPLETADO' ? <Spinner label="Finalizando..." /> : 'Finalizar Atención'}
               </button>
             </div>
 
