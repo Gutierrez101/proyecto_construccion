@@ -13,6 +13,9 @@ export default function VistaCiudadano() {
   const [cargandoServicios, setCargandoServicios] = useState(true);
   const [solicitandoTurno, setSolicitandoTurno] = useState(false);
   const [cancelandoTurno, setCancelandoTurno] = useState(false);
+  const [estadoJornada, setEstadoJornada]=useState(null);
+  const [cargandoJornada, setCargandoJornada]=useState(true);
+  const [errorJornada, setErrorJornada]=useState(false);
 
   const [miTurno, setMiTurno] = useState(() => {
     const guardado = localStorage.getItem('mi_turno_activo');
@@ -37,6 +40,39 @@ export default function VistaCiudadano() {
     }
   }, []);
 
+  useEffect(()=>{
+    let componenteActivo=true;
+    const consultarJornada = async () => {
+      try{
+        const res = await fetch(`${API_URL}/jornadas/actual/`);
+        if(!res.ok){
+          throw new Error('No se pudo consultar la jornada.');
+        }
+        const data = await res.json();
+        if(componenteActivo){
+          setEstadoJornada(data);
+          setErrorJornada(false);
+        }
+      }catch (error){
+        if(componenteActivo){
+          setErrorJornada(true);
+          setEstadoJornada({abierta: false, jornada: null});
+        }
+      }finally{
+        if(componenteActivo){
+          setCargandoJornada(false);
+        }
+      }
+    };
+    consultarJornada();
+    const intervalo = setInterval(consultarJornada, 10000);
+    return ()=>{
+      componenteActivo=false;
+      clearInterval(intervalo);
+    };
+  }, []);
+  
+  
   useEffect(() => {
     requestForToken().then((token) => {
       if (token) setFcmToken(token);
@@ -79,6 +115,10 @@ export default function VistaCiudadano() {
   const solicitarTurno = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    if(estadoJornada?.abierta!==true){
+      setErrorMsg('La institucion no tiene jornada abierta. No es posible solicitar turnos');
+      return;
+    }
     setSolicitandoTurno(true);
 
     try {
@@ -244,6 +284,20 @@ export default function VistaCiudadano() {
           </div>
         ) : (
           <form onSubmit={solicitarTurno}>
+            {cargandoJornada && (
+              <div className="ql-alert">
+                Consultando disponibilidad de atención...
+              </div>
+            )}
+            
+            {!cargandoJornada && estadoJornada?.abierta !== true && (
+              <div className="ql-alert">
+                {errorJornada
+                  ? 'No se pudo comprobar la disponibilidad de atención. Intenta nuevamente.'
+                  : 'La institución se encuentra cerrada. No se pueden solicitar turnos en este momento.'}
+              </div>
+            )}
+
             <div className="ql-form-group">
               <label className="ql-label" htmlFor="nombre">
                 Nombre Completo
@@ -255,6 +309,7 @@ export default function VistaCiudadano() {
                 required
                 className="ql-input"
                 value={formulario.nombre}
+                disabled={cargandoJornada || estadoJornada?.abierta !== true}
                 onChange={(e) => setFormulario({ ...formulario, nombre: e.target.value })}
               />
             </div>
@@ -270,6 +325,7 @@ export default function VistaCiudadano() {
                 required
                 className="ql-input"
                 value={formulario.identificacion}
+                disabled={cargandoJornada || estadoJornada?.abierta !== true}
                 onChange={(e) => setFormulario({ ...formulario, identificacion: e.target.value })}
               />
             </div>
@@ -283,6 +339,7 @@ export default function VistaCiudadano() {
                 required
                 className="ql-select"
                 value={formulario.servicio_id}
+                disabled={cargandoJornada || estadoJornada?.abierta !== true}
                 onChange={(e) => setFormulario({ ...formulario, servicio_id: e.target.value })}
               >
                 <option value="">Seleccione un Trámite/Servicio</option>
@@ -295,7 +352,7 @@ export default function VistaCiudadano() {
               {cargandoServicios && <div className="ql-loading-panel"><Spinner label="Cargando servicios..." soft /></div>}
             </div>
 
-            <button type="submit" disabled={solicitandoTurno || cargandoServicios} className="ql-btn ql-btn-primary ql-btn-block ql-btn-lg">
+            <button type="submit" disabled={solicitandoTurno || cargandoServicios || cargandoJornada || estadoJornada?.abierta !== true} className="ql-btn ql-btn-primary ql-btn-block ql-btn-lg">
               {solicitandoTurno ? <Spinner label="Generando turno..." /> : 'Generar Turno'}
             </button>
           </form>

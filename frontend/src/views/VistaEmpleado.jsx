@@ -15,6 +15,9 @@ export default function VistaEmpleado() {
   const [cargandoServicios, setCargandoServicios] = useState(true);
   const [procesando, setProcesando] = useState(false);
   const [mensaje, setMensaje] = useState('');
+  
+  const [estadoJornada, setEstadoJornada] = useState(null);
+  const [cargandoJornada, setCargandoJornada] = useState(true);
 
   const manejarNoAutorizado = () => {
     localStorage.removeItem('token');
@@ -82,6 +85,54 @@ export default function VistaEmpleado() {
     cargarServicios();
   }, []);
 
+  useEffect(() => {
+
+    let componenteActivo = true;
+
+    const consultarJornada = async () => {
+
+      try {
+
+        const res = await fetch(
+          `${API_URL}/jornadas/actual/`
+        );
+
+        if (!res.ok) {
+          throw new Error('No se pudo consultar la jornada.');
+        }
+
+        const data = await res.json();
+
+        if (componenteActivo) {
+          setEstadoJornada(data);
+        }
+
+      } catch (error) {
+
+        if (componenteActivo) {
+          setEstadoJornada({ abierta: false, jornada: null });
+        }
+
+      } finally {
+
+        if (componenteActivo) {
+          setCargandoJornada(false);
+        }
+
+      }
+
+    };
+    consultarJornada();
+    const intervalo = setInterval(
+      consultarJornada,
+      10000
+    );
+    return () => {
+      componenteActivo = false;
+      clearInterval(intervalo);
+    };
+}, []);
+
   // Obtener el servicio seleccionado
   const servicioActual = servicios.find(
     servicio => String(servicio.id) === String(servicioSeleccionado)
@@ -89,6 +140,10 @@ export default function VistaEmpleado() {
 
   // 2. Llamar al siguiente ciudadano del servicio seleccionado
   const llamarSiguiente = async () => {
+    if (estadoJornada?.abierta !== true) {
+      setMensaje('No puedes llamar turnos porque la jornada está cerrada.');
+      return;
+    }
     setAccionCargando('llamar');
     try {
     const token = localStorage.getItem('token');
@@ -144,6 +199,10 @@ export default function VistaEmpleado() {
 
   // 3. Actualizar el estado del turno actual
   const actualizarEstado = async (nuevoEstado) => {
+    if (estadoJornada?.abierta !== true) {
+      setMensaje('No puedes llamar turnos porque la jornada está cerrada.');
+      return;
+    }
     setAccionCargando(nuevoEstado);
     try {
     const token = localStorage.getItem('token');
@@ -314,7 +373,7 @@ export default function VistaEmpleado() {
               Selecciona el servicio y presiona el botón para llamar
               al siguiente ciudadano de su fila de espera.
             </p>
-            <button onClick={llamarSiguiente} disabled={Boolean(accionCargando)} className="ql-btn ql-btn-success ql-btn-lg">
+            <button onClick={llamarSiguiente} disabled={Boolean(accionCargando) || cargandoJornada || estadoJornada?.abierta!==true} className="ql-btn ql-btn-success ql-btn-lg">
               {accionCargando === 'llamar' ? <Spinner label="Buscando siguiente turno..." /> : 'Llamar Siguiente Turno'}
             </button>
           </div>

@@ -6,6 +6,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
+from django.db import transaction, IntegrityError
 
 from rest_framework import viewsets, status
 from rest_framework.decorators import api_view, permission_classes, action
@@ -14,8 +15,8 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.authtoken.models import Token
 
-from .models import Servicio, Turno
-from .serializers import ServicioSerializer, TurnoSerializer
+from .models import Servicio, Turno, Jornada
+from .serializers import ServicioSerializer, TurnoSerializer, JornadaSerializer
 
 # Inicializar Firebase Admin SDK
 if not firebase_admin._apps:
@@ -125,6 +126,16 @@ class TurnoViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['patch'])
     def atender(self, request, pk=None):
         turno = self.get_object()
+        if (
+            turno.jornada_id is None or
+            turno.jornada.estado != 'ABIERTA'
+        ):
+            return Response(
+                {
+                    'error': 'No se puede modificar el turno porque su jornada está cerrada.'
+                },
+                status=status.HTTP_409_CONFLICT
+            )
         if turno.estado not in ['LLAMANDO', 'EN_ATENCION']:
             return Response({'error': 'Solo se puede atender un turno llamado o en atención.'}, status=status.HTTP_400_BAD_REQUEST)
         turno.estado = 'COMPLETADO'
@@ -256,6 +267,7 @@ class TurnoViewSet(viewsets.ModelViewSet):
         # ACCIÓN DEL EMPLEADO: Llamar al siguiente turno
     @action(detail=False, methods=['post'], url_path='llamar_siguiente')
     def llamar_siguiente(self, request):
+
         servicio_id = request.data.get('servicio_id')
 
         try:
@@ -265,6 +277,7 @@ class TurnoViewSet(viewsets.ModelViewSet):
                 {'error': 'Debes seleccionar un servicio válido.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
         try:
             servicio = Servicio.objects.get(
                 id=servicio_id,
@@ -276,39 +289,85 @@ class TurnoViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        turno = Turno.objects.filter(
-            servicio=servicio,
-            estado='PENDIENTE'
-        ).order_by('id').first()
+        with transaction.atomic():
 
-        if not turno:
-            return Response(
-                {
-                    'mensaje': f'No hay ciudadanos pendientes para el servicio {servicio.nombre}.'
-                },
-                status=status.HTTP_404_NOT_FOUND
+            jornada = Jornada.objects.select_for_update().filter(
+                estado='ABIERTA'
+            ).first()
+
+            if not jornada:
+                return Response(
+                    {'error': 'No puedes llamar turnos porque la jornada está cerrada.'},
+                    status=status.HTTP_409_CONFLICT
+                )
+
+            turno = Turno.objects.select_for_update().filter(
+                servicio=servicio,
+                jornada=jornada,
+                estado='PENDIENTE'
+            ).order_by('id').first()
+
+            if not turno:
+                return Response(
+                    {
+                        'mensaje': 'No hay ciudadanos pendientes para este servicio.'
+                    },
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            turno.estado = 'LLAMANDO'
+            turno.empleado = request.user
+
+            turno.save(
+                update_fields=['estado', 'empleado']
             )
-        
-        turno.estado = 'LLAMANDO'
-        turno.empleado = request.user
-        turno.save(update_fields=['estado', 'empleado'])
 
+        # Las notificaciones se ejecutan después de guardar el turno.
         self._enviar_push_individual(
             token=turno.fcm_token,
             titulo='¡Es tu turno!',
-            cuerpo=f'Turno {turno.codigo_turno}: Por favor acércate a la ventanilla.'
+            cuerpo=(
+                f'Turno {turno.codigo_turno}: '
+                'Por favor acércate a la ventanilla.'
+            )
         )
 
         self._notificar_avance_cola(servicio.id)
+
         return Response(
             TurnoSerializer(turno).data,
             status=status.HTTP_200_OK
         )
 
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            jornada=Jornada.objects.select_for_update().filter(
+                estado='ABIERTA'
+            ).first()
+            if not jornada:
+                raise ValidationError({
+                    'jornada':(
+                        'La institucion se encuentra cerrada.'
+                        'No es posible solicitar turnos'
+                    )
+                })
+            serializer.save(jornada=jornada)
+
     # ACCIÓN DEL EMPLEADO: Iniciar atención, completar o cancelar turno
     @action(detail=True, methods=['patch'], url_path='actualizar_estado')
     def actualizar_estado(self, request, pk=None):
         turno = self.get_object()
+        if (
+            turno.jornada_id is None or
+            turno.jornada.estado != 'ABIERTA'
+        ):
+            return Response(
+                {
+                    'error': 'No se puede modificar el turno porque su jornada está cerrada.'
+                },
+                status=status.HTTP_409_CONFLICT
+            )
         nuevo_estado = request.data.get('estado')
 
         transiciones = {'LLAMANDO': ['EN_ATENCION'], 'EN_ATENCION': ['COMPLETADO']}
@@ -325,3 +384,140 @@ class TurnoViewSet(viewsets.ModelViewSet):
             return Response(TurnoSerializer(turno).data)
 
         return Response({"error": "Estado inválido"}, status=status.HTTP_400_BAD_REQUEST)
+
+class JornadaViewSet(viewsets.ViewSet):
+
+    def get_permissions(self):
+        # Consultar si la jornada está abierta es público.
+        if self.action == 'actual':
+            return [AllowAny()]
+
+        # Abrir, cerrar y consultar el historial requiere administrador.
+        return [IsAuthenticated(), SoloAdmin()]
+
+    # CONSULTAR ESTADO ACTUAL DE LA JORNADA
+    @action(detail=False, methods=['get'], url_path='actual')
+    def actual(self, request):
+
+        jornada = Jornada.objects.filter(
+            estado='ABIERTA'
+        ).order_by('-fecha_apertura').first()
+
+        return Response({
+            'abierta': jornada is not None,
+            'jornada': (
+                JornadaSerializer(jornada).data
+                if jornada else None
+            )
+        })
+
+    # ABRIR JORNADA
+    @action(detail=False, methods=['post'], url_path='abrir')
+    def abrir(self, request):
+
+        try:
+            with transaction.atomic():
+
+                jornada_abierta = Jornada.objects.filter(
+                    estado='ABIERTA'
+                ).exists()
+
+                if jornada_abierta:
+                    return Response(
+                        {
+                            'error': 'Ya existe una jornada abierta.'
+                        },
+                        status=status.HTTP_409_CONFLICT
+                    )
+
+                jornada = Jornada.objects.create(
+                    estado='ABIERTA',
+                    abierta_por=request.user
+                )
+
+        except IntegrityError:
+            return Response(
+                {
+                    'error': 'No se pudo abrir la jornada porque ya existe otra jornada activa.'
+                },
+                status=status.HTTP_409_CONFLICT
+            )
+
+        return Response(
+            {
+                'mensaje': 'La jornada se abrió correctamente.',
+                'jornada': JornadaSerializer(jornada).data
+            },
+            status=status.HTTP_201_CREATED
+        )
+
+    # CERRAR JORNADA
+    @action(detail=False, methods=['post'], url_path='cerrar')
+    def cerrar(self, request):
+
+        with transaction.atomic():
+
+            jornada = Jornada.objects.select_for_update().filter(
+                estado='ABIERTA'
+            ).first()
+
+            if not jornada:
+                return Response(
+                    {
+                        'error': 'No existe una jornada abierta para cerrar.'
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # No cerrar mientras haya ciudadanos sin resolver.
+            turnos_pendientes = jornada.turnos.filter(
+                estado__in=[
+                    'PENDIENTE',
+                    'LLAMANDO',
+                    'EN_ATENCION'
+                ]
+            ).count()
+
+            if turnos_pendientes > 0:
+                return Response(
+                    {
+                        'error': (
+                            'No se puede cerrar la jornada mientras existan '
+                            'turnos pendientes, llamados o en atención.'
+                        ),
+                        'turnos_sin_resolver': turnos_pendientes
+                    },
+                    status=status.HTTP_409_CONFLICT
+                )
+
+            jornada.estado = 'CERRADA'
+            jornada.fecha_cierre = timezone.now()
+            jornada.cerrada_por = request.user
+
+            jornada.save(
+                update_fields=[
+                    'estado',
+                    'fecha_cierre',
+                    'cerrada_por'
+                ]
+            )
+
+        return Response(
+            {
+                'mensaje': 'La jornada se cerró correctamente.',
+                'jornada': JornadaSerializer(jornada).data
+            },
+            status=status.HTTP_200_OK
+        )
+
+    # CONSULTAR HISTORIAL DE JORNADAS
+    @action(detail=False, methods=['get'], url_path='historial')
+    def historial(self, request):
+
+        jornadas = Jornada.objects.all().order_by(
+            '-fecha_apertura'
+        )
+
+        return Response(
+            JornadaSerializer(jornadas, many=True).data
+        )

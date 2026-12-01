@@ -14,6 +14,9 @@ export default function VistaAdmin() {
   const [cargandoTurnos, setCargandoTurnos] = useState(true);
   const [cargandoServicios, setCargandoServicios] = useState(true);
   const [accionCargando, setAccionCargando] = useState('');
+  const [estadoJornada, setEstadoJornada]=useState({abierta:false, jornada: null});
+  const [cargandoJornada, setCargandoJornada]=useState(true);
+  const [mensajeJornada, setMensajeJornada]=useState('');
   const token = localStorage.getItem('token');
 
   const cargarTurnos = useCallback(async () => {
@@ -44,7 +47,88 @@ export default function VistaAdmin() {
     }
   }, [token]);
 
-  useEffect(() => { cargarTurnos(); cargarServicios(); }, [cargarTurnos, cargarServicios]);
+  const cargarJornada = useCallback(async () => {
+    setCargandoJornada(true);
+      try {
+        const res = await fetch(`${API_URL}/jornadas/actual/`, {
+          headers: {
+            Authorization: `Token ${token}`
+          }
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || 'No se pudo consultar la jornada.');
+        }
+
+        setEstadoJornada(data);
+
+      } catch (error) {
+          setMensajeJornada(error.message);
+      } finally {
+          setCargandoJornada(false);
+      }
+}, [token]);
+
+  useEffect(() => { cargarTurnos(); cargarServicios(); cargarJornada(); }, [cargarTurnos, cargarServicios, cargarJornada]);
+
+  
+  const gestionarJornada = async (accion) => {
+    if (
+      accion === 'cerrar' &&
+      !window.confirm(
+        '¿Estás seguro de que deseas cerrar la jornada?'
+      )
+    ) {
+      return;
+    }
+
+    setAccionCargando(`jornada-${accion}`);
+    setMensajeJornada('');
+
+    try {
+
+      // Construir correctamente la dirección del backend
+      const url = API_URL + '/jornadas/' + accion + '/';
+
+      console.log('URL de la petición:', url);
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Token ${token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setMensajeJornada(
+          data.error || 'No se pudo realizar la operación.'
+        );
+        return;
+      }
+
+      setMensajeJornada(data.mensaje);
+
+      await cargarJornada();
+      await cargarTurnos();
+
+    } catch (error) {
+
+      console.error('Error al gestionar jornada:', error);
+
+      setMensajeJornada(
+        'No se pudo comunicar con el servidor.'
+      );
+
+    } finally {
+      setAccionCargando('');
+    }
+};
+
 
   const guardarServicio = async (e) => {
     e.preventDefault(); setMensaje('');
@@ -94,26 +178,101 @@ export default function VistaAdmin() {
   const completados = turnos.filter((t) => t.estado === 'COMPLETADO').length;
 
   return <>
-    <div className="ql-card">
-      <div className="ql-page-header"><div><h2 className="ql-page-title">Monitor General de Turnos</h2><p className="ql-page-subtitle">Filtra, supervisa y atiende turnos</p></div><button onClick={cargarTurnos} disabled={cargandoTurnos} className="ql-btn ql-btn-outline">{cargandoTurnos ? <Spinner label="Actualizando..." /> : 'Actualizar Lista'}</button></div>
-      {mensaje && <div className="ql-alert">{mensaje}</div>}
-      <div className="ql-stats-grid"><div className="ql-stat-card"><p className="ql-stat-label">Total Registrados</p><p className="ql-stat-value">{turnos.length}</p></div><div className="ql-stat-card"><p className="ql-stat-label">En Espera</p><p className="ql-stat-value">{pendientes}</p></div><div className="ql-stat-card"><p className="ql-stat-label">En Ventanilla</p><p className="ql-stat-value">{activos}</p></div><div className="ql-stat-card"><p className="ql-stat-label">Completados</p><p className="ql-stat-value">{completados}</p></div></div>
-      <div className="ql-info-grid">
-        <label className="ql-form-group">Fecha<input className="ql-input" type="date" value={filtros.fecha} onChange={(e) => setFiltros({ ...filtros, fecha: e.target.value })} /></label>
-        <label className="ql-form-group">Servicio<select className="ql-select" value={filtros.servicio} onChange={(e) => setFiltros({ ...filtros, servicio: e.target.value })}><option value="">Todos</option>{servicios.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}</select></label>
-        <label className="ql-form-group">Estado<select className="ql-select" value={filtros.estado} onChange={(e) => setFiltros({ ...filtros, estado: e.target.value })}><option value="">Todos</option>{['PENDIENTE', 'LLAMANDO', 'EN_ATENCION', 'COMPLETADO', 'CANCELADO'].map((e) => <option key={e}>{e}</option>)}</select></label>
+    <div className="ql-card" style={{ marginBottom: 20 }}>
+
+    <div className="ql-page-header">
+      <div>
+        <h2 className="ql-page-title">
+          Control de Jornada
+        </h2>
+
+        <p className="ql-page-subtitle">
+          Administra los periodos de atención de la institución.
+        </p>
       </div>
-      {cargandoTurnos ? <Loading label="Cargando turnos..." /> : <div className="ql-table-wrapper"><table className="ql-table"><thead><tr><th>Turno</th><th>Ciudadano</th><th>Identificación</th><th>Servicio</th><th>Estado</th><th>Fecha</th><th>Acción</th></tr></thead><tbody>{turnos.length ? turnos.map((t) => <tr key={t.id}><td>{t.codigo_turno}</td><td>{t.ciudadano_nombre}</td><td>{t.ciudadano_identificacion}</td><td>{t.servicio_nombre}</td><td><span className={`ql-badge ${getBadgeColor(t.estado)}`}>{t.estado}</span></td><td>{new Date(t.fecha_creacion).toLocaleString('es-EC')}</td><td>{['LLAMANDO', 'EN_ATENCION'].includes(t.estado) && <button className="ql-btn ql-btn-primary" disabled={Boolean(accionCargando)} onClick={() => atender(t)}>{accionCargando === `atender-${t.id}` ? <Spinner label="Atendiendo..." /> : 'Atender'}</button>}</td></tr>) : <tr><td colSpan="7">No existen turnos para estos filtros.</td></tr>}</tbody></table></div>}
+
+      <span className={`ql-badge ${
+        estadoJornada.abierta
+          ? 'ql-badge-completado'
+          : 'ql-badge-cancelado'
+      }`}>
+        {cargandoJornada
+          ? 'Consultando...'
+          : estadoJornada.abierta
+            ? 'Jornada Abierta'
+            : 'Jornada Cerrada'}
+      </span>
     </div>
-    <div className="ql-card" style={{ marginTop: 20 }}>
-      <div className="ql-page-header"><div><h2 className="ql-page-title">Gestión de Servicios</h2><p className="ql-page-subtitle">Crear, editar y eliminar servicios disponibles</p></div></div>
-      <form onSubmit={guardarServicio} className="ql-info-grid">
-        <label className="ql-form-group">Nombre<input className="ql-input" required value={servicioForm.nombre} onChange={(e) => setServicioForm({ ...servicioForm, nombre: e.target.value })} /></label>
-        <label className="ql-form-group">Código<input className="ql-input" required maxLength="10" value={servicioForm.codigo} onChange={(e) => setServicioForm({ ...servicioForm, codigo: e.target.value.toUpperCase() })} /></label>
-        <label className="ql-form-group">Descripción<input className="ql-input" value={servicioForm.descripcion || ''} onChange={(e) => setServicioForm({ ...servicioForm, descripcion: e.target.value })} /></label>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><button className="ql-btn ql-btn-primary" type="submit" disabled={Boolean(accionCargando)}>{accionCargando === 'guardar' ? <Spinner label="Guardando..." /> : (editando ? 'Guardar cambios' : 'Crear servicio')}</button>{editando && <button className="ql-btn ql-btn-outline" type="button" onClick={() => { setEditando(null); setServicioForm(servicioVacio); }}>Cancelar</button>}</div>
-      </form>
-      {cargandoServicios ? <Loading label="Cargando servicios..." /> : <div className="ql-table-wrapper"><table className="ql-table"><thead><tr><th>Nombre</th><th>Código</th><th>Descripción</th><th>Acciones</th></tr></thead><tbody>{servicios.map((s) => <tr key={s.id}><td>{s.nombre}</td><td>{s.codigo}</td><td>{s.descripcion}</td><td><button className="ql-btn ql-btn-outline" disabled={Boolean(accionCargando)} onClick={() => { setEditando(s.id); setServicioForm({ nombre: s.nombre, codigo: s.codigo, descripcion: s.descripcion || '', activo: s.activo }); }}>Editar</button> <button className="ql-btn ql-btn-danger" disabled={Boolean(accionCargando)} onClick={() => eliminarServicio(s)}>{accionCargando === `eliminar-${s.id}` ? <Spinner label="Eliminando..." /> : 'Eliminar'}</button></td></tr>)}</tbody></table></div>}
+
+    {mensajeJornada && (
+      <div className="ql-alert">
+        {mensajeJornada}
+      </div>
+    )}
+
+    {estadoJornada.jornada && (
+      <div style={{ marginBottom: 20 }}>
+        <p>
+          <strong>Fecha de apertura:</strong>{' '}
+          {new Date(
+            estadoJornada.jornada.fecha_apertura
+          ).toLocaleString('es-EC')}
+        </p>
+
+        {estadoJornada.jornada.fecha_cierre && (
+          <p>
+            <strong>Fecha de cierre:</strong>{' '}
+            {new Date(
+              estadoJornada.jornada.fecha_cierre
+            ).toLocaleString('es-EC')}
+          </p>
+        )}
+
+        <p>
+          <strong>Administrador responsable:</strong>{' '}
+          {estadoJornada.jornada.abierta_por || 'No registrado'}
+        </p>
+      </div>
+    )}
+
+    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+
+      {!estadoJornada.abierta ? (
+
+        <button
+          className="ql-btn ql-btn-success"
+          onClick={() => gestionarJornada('abrir')}
+          disabled={cargandoJornada || Boolean(accionCargando)}
+        >
+          {accionCargando === 'jornada-abrir'
+            ? 'Abriendo jornada...'
+            : 'Abrir Jornada'}
+        </button>
+
+      ) : (
+
+        <button
+          className="ql-btn ql-btn-danger"
+          onClick={() => gestionarJornada('cerrar')}
+          disabled={cargandoJornada || Boolean(accionCargando)}
+        >
+          {accionCargando === 'jornada-cerrar'
+            ? 'Cerrando jornada...'
+            : 'Cerrar Jornada'}
+        </button>
+
+      )}
+
+      <button
+        className="ql-btn ql-btn-outline"
+        onClick={cargarJornada}
+        disabled={cargandoJornada || Boolean(accionCargando)}
+      >
+        Actualizar Estado
+      </button>
+
     </div>
+
+  </div>
   </>;
 }

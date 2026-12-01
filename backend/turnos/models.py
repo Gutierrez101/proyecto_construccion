@@ -10,6 +10,52 @@ class Servicio(models.Model):
     def __str__(self):
         return self.nombre
 
+
+class Jornada(models.Model):
+
+    ESTADOS = [
+        ('ABIERTA', 'Abierta'),
+        ('CERRADA', 'Cerrada'),
+    ]
+
+    estado = models.CharField(
+        max_length=10,
+        choices=ESTADOS,
+        default='CERRADA'
+    )
+
+    fecha_apertura = models.DateTimeField(auto_now_add=True)
+    fecha_cierre = models.DateTimeField(null=True, blank=True)
+
+    abierta_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='jornadas_abiertas'
+    )
+
+    cerrada_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='jornadas_cerradas'
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['estado'],
+                condition=models.Q(estado='ABIERTA'),
+                name='una_sola_jornada_abierta'
+            )
+        ]
+
+    def __str__(self):
+        return f"Jornada {self.id} - {self.estado}"
+
+
 #Clase de sesiones
 class VisitorSession(models.Model):
     is_active = models.BooleanField(default=True)
@@ -36,6 +82,7 @@ class Turno(models.Model):
     
     servicio = models.ForeignKey(Servicio, on_delete=models.CASCADE, related_name='turnos')
     empleado = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='turnos_atendidos')
+    jornada=models.ForeignKey(Jornada, on_delete=models.PROTECT, null=True, blank=True, related_name='turnos')
     fcm_token=models.CharField(max_length=255, blank=True, null=True)
 
     def save(self, *args, **kwargs):
